@@ -381,8 +381,11 @@ function render(r) {
   }
 
   if (r.status === 'already') {
-    show(`${deco()}${locChip}<p class="who">${esc(r.name)}</p><p class="sub">今天已經打過卡了</p>
-      <p class="sub">這是這期的第 ${esc(r.lesson)} 堂課</p>${histBlock}${pay}`);
+    const when = r.minutesAgo == null ? '今天已經打過卡了' : (r.minutesAgo < 1 ? '剛剛已經打過卡了' : `${esc(r.minutesAgo)} 分鐘前已經打過卡了`);
+    show(`${deco()}${locChip}<p class="who">${esc(r.name)}</p><p class="sub">${when}</p>
+      <p class="sub">這是這期的第 ${esc(r.lesson)} 堂課</p>
+      <button class="btn" id="again">連續上第二堂？再打一次卡</button>${histBlock}${pay}`);
+    document.getElementById('again').onclick = e => { e.target.disabled = true; send({ action: 'checkin', force: true }); };
     return;
   }
   const main = r.isLast
