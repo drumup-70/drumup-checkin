@@ -40,6 +40,18 @@ main{max-width:420px;margin:0 auto;display:flex;flex-direction:column;align-item
 .btn{width:100%;margin-top:14px;padding:14px;border:0;border-radius:12px;background:var(--accent);color:#fff;font:inherit;font-weight:700;font-size:1.05rem}
 .btn:disabled{opacity:.5}
 .err{color:var(--warn);font-size:.92rem;margin:10px 0 0;min-height:1.2em}
+/* 老師繳費頁 */
+.chips{display:flex;flex-wrap:wrap;gap:8px}
+.chip{border:1px solid var(--line);background:var(--bg);color:var(--ink);border-radius:999px;padding:9px 14px;font:inherit;font-size:.95rem;cursor:pointer}
+.chip.on{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:700}
+.slist{max-height:196px;overflow:auto;margin-top:8px;padding:2px}
+.sinfo{margin-top:10px;padding:10px 12px;border-radius:12px;background:var(--brass-soft);font-size:.92rem;line-height:1.6}
+.sinfo b{font-size:1.05rem}
+.calc{font-size:.88rem;color:var(--muted);margin:6px 0 0}
+.card .chk{display:flex;align-items:center;gap:10px;color:var(--ink);font-size:.98rem;margin-top:16px}
+.card .chk input{width:22px;height:22px;padding:0;margin:0;accent-color:var(--accent)}
+.okmsg{width:100%;background:var(--brass-soft);border-radius:12px;padding:12px 14px;text-align:left;font-weight:700}
+.row2{display:flex;gap:10px}.row2>div{flex:1;min-width:0}
 .spin{width:44px;height:44px;border-radius:50%;border:4px solid var(--line);border-top-color:var(--accent);animation:sp 1s linear infinite;margin-top:40px}
 @keyframes sp{to{transform:rotate(360deg)}}
 .pop{animation:pop .45s ease-out}
@@ -121,6 +133,7 @@ function getParam(key) {
 }
 const getLoc = () => getParam('loc');
 let isQuery = false;
+let isPay = false;
 
 // ====== 聖誕節模式 ======
 function isXmas() {
@@ -328,7 +341,8 @@ function show(html) {
 }
 function loading(t) { app.innerHTML = `<div class="spin" aria-label="載入中"></div><p class="sub">${esc(t)}</p>`; }
 function fail(msg) {
-  show(`<p class="who">${isQuery ? '查詢失敗' : '沒有打卡成功'}</p><p class="sub">${esc(msg)}</p><button class="btn" onclick="location.reload()">${isQuery ? '重新查詢' : '重新打卡'}</button>`);
+  const t = isPay ? ['沒有完成', '重新整理'] : isQuery ? ['查詢失敗', '重新查詢'] : ['沒有打卡成功', '重新打卡'];
+  show(`<p class="who">${t[0]}</p><p class="sub">${esc(msg)}</p><button class="btn" onclick="location.reload()">${t[1]}</button>`);
 }
 
 async function call(body) {
@@ -342,6 +356,7 @@ let loc = '';
 async function start() {
   loc = getLoc();
   isQuery = getParam('view') === 'history';
+  isPay = getParam('view') === 'pay';
   try {
     await liff.init({ liffId: LIFF_ID });
   } catch (e) { fail('LINE 初始化失敗，請關閉頁面後重新掃描 QR Code（錯誤代碼：' + ((e && (e.code || e.name)) || '') + ' ' + ((e && e.message) || '') + '）'); return; }
@@ -349,12 +364,14 @@ async function start() {
   loc = loc || getLoc();
   isQuery = isQuery || getParam('view') === 'history';
   if (isQuery) { await send({ action: 'query' }); return; }
+  isPay = isPay || getParam('view') === 'pay';
+  if (isPay) { await send({ action: 'payInit' }); return; }
   if (!LOC_NAMES[loc]) { fail('這個 QR Code 沒有標示教室，請找老師確認'); return; }
   await send({ action: 'checkin' });
 }
 
 async function send(extra) {
-  loading(isQuery ? '查詢中…' : '打卡中…');
+  loading(isPay ? '處理中…' : isQuery ? '查詢中…' : '打卡中…');
   let r;
   try {
     r = await call(Object.assign({ idToken: liff.getIDToken(), loc }, extra));
@@ -365,6 +382,8 @@ async function send(extra) {
 function render(r) {
   if (r.status === 'error') return fail(r.message);
   if (r.status === 'needBind' || r.status === 'bindFail') return bindForm(r);
+  if (r.status === 'notTeacher') return teacherForm(r);
+  if (r.status === 'pay' || r.status === 'payDone') return payPage(r);
   const hist = (r.history || []).slice().reverse()
     .map(h => `<div><span>第 ${esc(h.lesson)} 堂</span><span>${esc(h.date)} ${esc(h.loc)}</span></div>`).join('');
   const histBlock = hist ? `<div class="hist"><h2>這期的上課紀錄</h2>${hist}</div>` : '';
@@ -396,6 +415,129 @@ function render(r) {
     ${r.greeting ? `<div class="greet">${esc(r.greeting)}</div>` : ''}
     ${histBlock}${pay}`);
   if (XMAS) autoSong();
+}
+
+
+// ====== 老師繳費頁（?view=pay）======
+const money = n => '$' + Number(n || 0).toLocaleString('en-US');
+
+function teacherForm(r) {
+  show(`<div class="card">
+    <h1>老師專用頁面</h1>
+    <p class="sub">這個頁面只有綁定過的老師能使用。請在電腦打開 Apps Script，函式選單選「bindTeacherPhone」按執行，把執行記錄裡的 6 位數綁定碼輸入在下面。</p>
+    <label for="tc">綁定碼</label>
+    <input id="tc" inputmode="numeric" maxlength="6" autocomplete="one-time-code">
+    <p class="err" id="err">${esc(r.message || '')}</p>
+    <button class="btn" id="go">綁定這支手機</button>
+  </div>`);
+  const tc = document.getElementById('tc'), go = document.getElementById('go');
+  const submit = () => {
+    if (!/^\d{6}$/.test(tc.value.trim())) { document.getElementById('err').textContent = '請輸入 6 位數綁定碼'; return; }
+    go.disabled = true;
+    send({ action: 'teacherClaim', code: tc.value.trim() });
+  };
+  go.onclick = submit;
+  tc.onkeydown = e => { if (e.key === 'Enter') submit(); };
+}
+
+function payPage(d) {
+  const P = { student: null, method: d.methods[0], loc: d.locations[0], nTouched: false };
+  const recent = d.recent.length ? d.recent.map(p => `<div><span>${esc(p.date)} ${esc(p.name)}</span><span>${money(p.amount)}・${esc(p.lessons)} 堂</span></div>`).join('') : '<div><span>還沒有繳費紀錄</span><span></span></div>';
+  show(`<span class="loc">老師專用</span><p class="who">登記繳費</p>
+    ${d.status === 'payDone' ? `<div class="okmsg">✓ ${esc(d.message)}</div>` : ''}
+    <div class="card">
+      <label for="q">學生</label>
+      <input id="q" placeholder="輸入名字搜尋" autocomplete="off">
+      <div class="slist"><div class="chips" id="slist"></div></div>
+      <div id="sinfo"></div>
+      <div class="row2">
+        <div><label for="rate">每堂鐘點費</label><input id="rate" type="number" inputmode="numeric" min="0"></div>
+        <div><label for="n">堂數</label><input id="n" type="number" inputmode="numeric" min="1"></div>
+      </div>
+      <label for="amt">這次繳多少</label>
+      <input id="amt" type="number" inputmode="numeric" min="0" placeholder="金額">
+      <div class="chips" id="quick" style="margin-top:8px"></div>
+      <p class="calc" id="calc"></p>
+      <label>付款方式</label><div class="chips" id="method"></div>
+      <label>收款教室</label><div class="chips" id="ploc"></div>
+      <label class="chk"><input type="checkbox" id="newp" checked> 開始新的一期</label>
+      <p class="calc" id="carry"></p>
+      <p class="err" id="err"></p>
+      <button class="btn" id="paygo" disabled>請先選學生</button>
+    </div>
+    <div class="hist"><h2>最近繳費</h2>${recent}</div>`);
+
+  const $ = id => document.getElementById(id);
+  const q = $('q'), rate = $('rate'), n = $('n'), amt = $('amt'), go = $('paygo');
+
+  function chips(el, list, cur, onPick) {
+    el.innerHTML = list.map(v => `<button type="button" class="chip${v === cur ? ' on' : ''}" data-v="${esc(v)}">${esc(v)}</button>`).join('');
+    el.onclick = e => { const b = e.target.closest('.chip'); if (!b) return; onPick(b.dataset.v); };
+  }
+  const pickMethod = v => { P.method = v; chips($('method'), d.methods, v, pickMethod); update(); };
+  const pickLoc = v => { P.loc = v; chips($('ploc'), d.locations, v, pickLoc); update(); };
+  chips($('method'), d.methods, P.method, pickMethod);
+  chips($('ploc'), d.locations, P.loc, pickLoc);
+
+  function listStudents() {
+    const k = q.value.trim();
+    const list = d.students.filter(s => !k || s.name.includes(k));
+    $('slist').innerHTML = list.length ? list.map(s => `<button type="button" class="chip${P.student && P.student.name === s.name ? ' on' : ''}" data-v="${esc(s.name)}">${esc(s.name)}</button>`).join('')
+      : '<span class="calc">找不到這位學生，請先加到試算表的學生名單</span>';
+  }
+  $('slist').onclick = e => {
+    const b = e.target.closest('.chip'); if (!b) return;
+    P.student = d.students.find(s => s.name === b.dataset.v);
+    rate.value = P.student.rate;
+    P.nTouched = false;
+    if (!amt.value && P.student.lastPay && P.student.lastPay.lessons) amt.value = P.student.lastPay.lessons * P.student.rate;
+    listStudents(); update();
+  };
+  q.oninput = listStudents;
+  listStudents();
+
+  rate.oninput = () => update();
+  amt.oninput = () => { update(); };
+  n.oninput = () => { P.nTouched = true; update(true); };
+  $('newp').onchange = () => update(true);
+  $('quick').onclick = e => {
+    const b = e.target.closest('.chip'); if (!b) return;
+    const k = Number(b.dataset.v), r = Number(rate.value) || 0;
+    n.value = k; P.nTouched = true; amt.value = r * k; update(true);
+  };
+
+  function update(keepN) {
+    const s = P.student, r = Number(rate.value) || 0, a = Number(amt.value) || 0;
+    $('quick').innerHTML = r ? [4, 8, 10, 20].map(k => `<button type="button" class="chip" data-v="${k}">${k} 堂 ${money(r * k)}</button>`).join('') : '';
+    if (!P.nTouched && !keepN && r > 0 && a > 0) n.value = Math.floor(a / r) || 1;
+    const lessons = Number(n.value) || 0;
+    let calc = '';
+    if (r > 0 && a > 0) {
+      const exact = Math.floor(a / r), rem = a - exact * r;
+      calc = `${money(a)} ÷ ${money(r)} = ${exact} 堂` + (rem ? `，還多 ${money(rem)}` : '');
+      if (lessons && lessons !== exact) calc += `（實際登記 ${lessons} 堂）`;
+    }
+    $('calc').textContent = calc;
+    if (s) {
+      const lp = s.lastPay ? `最近繳費 ${esc(s.lastPay.date)}，${money(s.lastPay.amount)}・${esc(s.lastPay.lessons)} 堂` : '還沒有繳費紀錄';
+      const st = s.total ? `這期進度 <b>${s.current} / ${s.total}</b>` + (s.current > s.total ? `，<b style="color:var(--accent)">超過 ${s.current - s.total} 堂</b>` : s.current === s.total ? '，最後一堂' : '') : `目前堂數 <b>${s.current}</b>`;
+      $('sinfo').innerHTML = `<div class="sinfo"><b>${esc(s.name)}</b>　${st}<br>${lp}</div>`;
+      const carry = s.total > 0 && s.current > s.total ? s.current - s.total : 0;
+      $('carry').textContent = !$('newp').checked ? '不歸零，只記錄這筆繳費' :
+        carry ? `已經先上了 ${carry} 堂，新的一期會從「已上 ${carry} 堂」開始算` : `目前堂數歸零，每期堂數改成 ${lessons || '?'} 堂`;
+    }
+    const ok = s && lessons >= 1 && amt.value !== '';
+    go.disabled = !ok;
+    go.textContent = !s ? '請先選學生' : amt.value === '' ? '請輸入金額' : lessons < 1 ? '請輸入堂數' : `登記 ${s.name}　${money(a)}・${lessons} 堂`;
+  }
+  update();
+
+  go.onclick = () => {
+    if (go.disabled) return;
+    go.disabled = true;
+    send({ action: 'payRecord', pay: { name: P.student.name, rate: Number(rate.value) || 0, amount: Number(amt.value) || 0,
+      lessons: Number(n.value) || 0, method: P.method, loc: P.loc, newPeriod: $('newp').checked } });
+  };
 }
 
 function bindForm(r) {
