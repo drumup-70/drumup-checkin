@@ -51,6 +51,28 @@ main{max-width:420px;margin:0 auto;display:flex;flex-direction:column;align-item
 .card .chk{display:flex;align-items:center;gap:10px;color:var(--ink);font-size:.98rem;margin-top:16px}
 .card .chk input{width:22px;height:22px;padding:0;margin:0;accent-color:var(--accent)}
 .okmsg{width:100%;background:var(--brass-soft);border-radius:12px;padding:12px 14px;text-align:left;font-weight:700}
+.okmsg .linkbtn{display:block;margin-top:8px;background:none;border:0;padding:0;color:var(--accent);font:inherit;font-weight:700;cursor:pointer}
+.tabs{display:flex;gap:6px;background:var(--card);border:1px solid var(--line);border-radius:999px;padding:4px;width:100%}
+.tab{flex:1;border:0;background:none;color:var(--muted);font:inherit;font-weight:700;font-size:.95rem;padding:10px 4px;border-radius:999px;cursor:pointer}
+.tab.on{background:var(--accent);color:#fff}
+.stats{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;width:100%}
+.stats div{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:12px 6px;display:flex;flex-direction:column;align-items:center}
+.stats b{font-family:var(--num);font-size:2rem;line-height:1.1;font-variant-numeric:tabular-nums}
+.stats span{font-size:.8rem;color:var(--muted)}
+.hist .orow{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:9px 0;border-top:1px solid var(--line);width:100%;text-align:left;color:var(--ink)}
+.hist .orow > span:first-child{min-width:0}
+.hist .orow small{display:block;color:var(--muted);font-size:.8rem}
+.hist .orow em{font-style:normal;font-size:.8rem;font-weight:700}
+.hist .orow em.bad{color:var(--accent)}
+.hist .orow em.warn{color:var(--brass)}
+.hist button.orow{background:none;border:0;border-top:1px solid var(--line);font:inherit;font-size:.92rem;cursor:pointer;padding:9px 0}
+.hist .go{color:var(--accent);font-size:.82rem;font-weight:700;white-space:nowrap}
+.hist .muted{color:var(--muted)}
+.mini{flex:none;border:1px solid var(--line);background:var(--bg);color:var(--ink);border-radius:999px;padding:6px 12px;font:inherit;font-size:.82rem;cursor:pointer}
+.mini.armed{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:700}
+#tabbody .hist{max-width:none;font-size:.92rem}
+.hist #olist{display:block;border:0;padding:0}
+.search{width:100%;padding:10px 12px;margin:4px 0 6px;border-radius:12px;border:1px solid var(--line);background:var(--card);font:inherit;color:inherit}
 .row2{display:flex;gap:10px}.row2>div{flex:1;min-width:0}
 .spin{width:44px;height:44px;border-radius:50%;border:4px solid var(--line);border-top-color:var(--accent);animation:sp 1s linear infinite;margin-top:40px}
 @keyframes sp{to{transform:rotate(360deg)}}
@@ -440,11 +462,106 @@ function teacherForm(r) {
   tc.onkeydown = e => { if (e.key === 'Enter') submit(); };
 }
 
+let TAB = (() => { try { return localStorage.getItem('du_tab') || 'overview'; } catch (e) { return 'overview'; } })();
+let PRESELECT = null;
+function setTab(t) { TAB = t; try { localStorage.setItem('du_tab', t); } catch (e) {} }
+
+// 按兩下才執行（第一下變成「確定？」）
+function confirmTap(btn, run) {
+  if (btn.dataset.armed) { btn.disabled = true; btn.textContent = '處理中…'; run(); return; }
+  btn.dataset.armed = '1'; const old = btn.textContent; btn.textContent = '確定撤銷？'; btn.classList.add('armed');
+  setTimeout(() => { if (btn.isConnected && !btn.disabled) { delete btn.dataset.armed; btn.textContent = old; btn.classList.remove('armed'); } }, 4000);
+}
+
 function payPage(d) {
+  const tabs = [['overview', '總覽'], ['pay', '登記繳費'], ['add', '新增學生']];
+  show(`<span class="loc">老師專用</span>
+    <div class="tabs" role="tablist">${tabs.map(([k, t]) => `<button type="button" role="tab" class="tab${k === TAB ? ' on' : ''}" data-t="${k}" aria-selected="${k === TAB}">${t}</button>`).join('')}</div>
+    ${d.status === 'payDone' && d.message ? `<div class="okmsg">✓ ${esc(d.message)}${d.added ? `<button type="button" class="linkbtn" id="toPay">幫 ${esc(d.added)} 登記繳費 →</button>` : ''}</div>` : ''}
+    <div id="tabbody" style="width:100%;display:flex;flex-direction:column;gap:12px;align-items:center"></div>`);
+  document.querySelector('.tabs').onclick = e => {
+    const b = e.target.closest('.tab'); if (!b) return;
+    setTab(b.dataset.t); d.status = 'pay'; d.added = null; payPage(d);
+  };
+  const tp = document.getElementById('toPay');
+  if (tp) tp.onclick = () => { PRESELECT = d.added; setTab('pay'); d.status = 'pay'; d.added = null; payPage(d); };
+  if (TAB === 'overview') overviewTab(d);
+  else if (TAB === 'add') addTab(d);
+  else payTab(d);
+}
+
+function overviewTab(d) {
+  const body = document.getElementById('tabbody');
+  const renew = d.students.filter(s => s.total > 0 && s.current >= s.total)
+    .sort((a, b) => (b.current - b.total) - (a.current - a.total));
+  const prog = s => s.total ? `${s.current} / ${s.total}` : `${s.current}`;
+  const state = s => !s.total ? '' : s.current > s.total ? `<em class="bad">超過 ${s.current - s.total} 堂</em>` : s.current === s.total ? '<em class="warn">最後一堂</em>' : '';
+  const today = d.today.length ? d.today.map(c => `<div class="orow"><span>${esc(c.time)}　<b>${esc(c.name)}</b><small>${esc(c.loc)}・第 ${esc(c.lesson)} 堂${c.method === '老師代打' ? '・代打' : ''}</small></span>
+      ${c.canUndo ? `<button type="button" class="mini" data-undock="${c.row}" data-name="${esc(c.name)}">撤銷</button>` : ''}</div>`).join('')
+    : '<div class="orow"><span class="muted">今天還沒有人打卡</span></div>';
+  const renewList = renew.length ? renew.map(s => `<button type="button" class="orow link" data-s="${esc(s.name)}"><span><b>${esc(s.name)}</b>　${prog(s)}　${state(s)}</span><span class="go">登記繳費 ›</span></button>`).join('')
+    : '<div class="orow"><span class="muted">目前沒有需要續約的學生</span></div>';
+  body.innerHTML = `
+    <div class="stats"><div><b>${d.today.length}</b><span>今天打卡</span></div><div><b>${renew.length}</b><span>需要續約</span></div><div><b>${d.students.length}</b><span>學生</span></div></div>
+    <div class="hist"><h2>今天的打卡</h2>${today}</div>
+    <div class="hist"><h2>需要提醒續約</h2>${renewList}</div>
+    <div class="hist"><h2>全部學生</h2>
+      <input id="oq" class="search" placeholder="搜尋學生" autocomplete="off">
+      <div id="olist"></div>
+    </div>`;
+  const olist = document.getElementById('olist'), oq = document.getElementById('oq');
+  const drawAll = () => {
+    const k = oq.value.trim();
+    const list = d.students.filter(s => !k || s.name.includes(k));
+    olist.innerHTML = list.length ? list.map(s => `<button type="button" class="orow link" data-s="${esc(s.name)}"><span><b>${esc(s.name)}</b>　${prog(s)}　${state(s)}${s.bound ? '' : '<small>未綁定 LINE</small>'}</span>
+      <span class="muted">${s.daysAgo == null ? '還沒打卡' : s.daysAgo === 0 ? '今天' : s.daysAgo + ' 天前'}</span></button>`).join('')
+      : '<div class="orow"><span class="muted">找不到這位學生</span></div>';
+  };
+  oq.oninput = drawAll; drawAll();
+  body.onclick = e => {
+    const u = e.target.closest('[data-undock]');
+    if (u) { confirmTap(u, () => send({ action: 'payUndoCheckin', row: Number(u.dataset.undock), name: u.dataset.name })); return; }
+    const s = e.target.closest('[data-s]');
+    if (s) { PRESELECT = s.dataset.s; setTab('pay'); d.status = 'pay'; payPage(d); }
+  };
+}
+
+function addTab(d) {
+  const body = document.getElementById('tabbody');
+  body.innerHTML = `<div class="card">
+    <label for="an">學生姓名</label>
+    <input id="an" maxlength="20" autocomplete="off" placeholder="學生打卡時要輸入的名字">
+    <div class="row2">
+      <div><label for="at">每期堂數</label><input id="at" type="number" inputmode="numeric" min="1" value="10"></div>
+      <div><label for="ac">目前已上</label><input id="ac" type="number" inputmode="numeric" min="0" value="0"></div>
+    </div>
+    <label for="ar">每堂鐘點費</label>
+    <input id="ar" type="number" inputmode="numeric" min="0" value="${esc(d.defaultRate || 800)}">
+    <label for="ano">備註（選填）</label>
+    <input id="ano" maxlength="60" autocomplete="off" placeholder="例如：週三 19:00・木箱鼓">
+    <p class="calc">學生第一次掃 QR Code 時，輸入的名字要和這裡完全一樣。</p>
+    <p class="err" id="aerr"></p>
+    <button class="btn" id="ago">新增學生</button>
+  </div>`;
+  const $ = id => document.getElementById(id);
+  $('an').focus();
+  $('ago').onclick = () => {
+    const name = $('an').value.trim();
+    if (!name) { $('aerr').textContent = '請輸入學生姓名'; return; }
+    if (d.students.some(s => s.name === name)) { $('aerr').textContent = `名單上已經有「${name}」了`; return; }
+    if (!(Number($('at').value) >= 1)) { $('aerr').textContent = '每期堂數至少要 1 堂'; return; }
+    $('ago').disabled = true;
+    send({ action: 'payAddStudent', student: { name, total: Number($('at').value), current: Number($('ac').value) || 0,
+      rate: Number($('ar').value) || 0, note: $('ano').value.trim() } });
+  };
+}
+
+function payTab(d) {
   const P = { student: null, method: d.methods[0], loc: d.locations[0], nTouched: false };
-  const recent = d.recent.length ? d.recent.map(p => `<div><span>${esc(p.date)} ${esc(p.name)}</span><span>${money(p.amount)}・${esc(p.lessons)} 堂</span></div>`).join('') : '<div><span>還沒有繳費紀錄</span><span></span></div>';
-  show(`<span class="loc">老師專用</span><p class="who">登記繳費</p>
-    ${d.status === 'payDone' ? `<div class="okmsg">✓ ${esc(d.message)}</div>` : ''}
+  const recent = d.recent.length ? d.recent.map(p => `<div class="orow"><span>${esc(p.date)}　<b>${esc(p.name)}</b><small>${money(p.amount)}・${esc(p.lessons)} 堂${p.method ? '・' + esc(p.method) : ''}</small></span>
+      ${p.canUndo ? `<button type="button" class="mini" data-undopay="${p.row}" data-name="${esc(p.name)}" data-amount="${p.amount}">撤銷</button>` : ''}</div>`).join('')
+    : '<div class="orow"><span class="muted">還沒有繳費紀錄</span></div>';
+  document.getElementById('tabbody').innerHTML = `
     <div class="card">
       <label for="q">學生</label>
       <input id="q" placeholder="輸入名字搜尋" autocomplete="off">
@@ -465,10 +582,15 @@ function payPage(d) {
       <p class="err" id="err"></p>
       <button class="btn" id="paygo" disabled>請先選學生</button>
     </div>
-    <div class="hist"><h2>最近繳費</h2>${recent}</div>`);
+    <div class="hist" id="recent"><h2>最近繳費</h2>${recent}</div>`;
 
   const $ = id => document.getElementById(id);
   const q = $('q'), rate = $('rate'), n = $('n'), amt = $('amt'), go = $('paygo');
+
+  $('recent').onclick = e => {
+    const u = e.target.closest('[data-undopay]'); if (!u) return;
+    confirmTap(u, () => send({ action: 'payUndoPayment', row: Number(u.dataset.undopay), name: u.dataset.name, amount: Number(u.dataset.amount) }));
+  };
 
   function chips(el, list, cur, onPick) {
     el.innerHTML = list.map(v => `<button type="button" class="chip${v === cur ? ' on' : ''}" data-v="${esc(v)}">${esc(v)}</button>`).join('');
@@ -483,16 +605,17 @@ function payPage(d) {
     const k = q.value.trim();
     const list = d.students.filter(s => !k || s.name.includes(k));
     $('slist').innerHTML = list.length ? list.map(s => `<button type="button" class="chip${P.student && P.student.name === s.name ? ' on' : ''}" data-v="${esc(s.name)}">${esc(s.name)}</button>`).join('')
-      : '<span class="calc">找不到這位學生，請先加到試算表的學生名單</span>';
+      : '<span class="calc">找不到這位學生，可以到「新增學生」加進名單</span>';
   }
-  $('slist').onclick = e => {
-    const b = e.target.closest('.chip'); if (!b) return;
-    P.student = d.students.find(s => s.name === b.dataset.v);
+  function pick(name) {
+    P.student = d.students.find(s => s.name === name);
+    if (!P.student) return;
     rate.value = P.student.rate;
     P.nTouched = false;
     if (!amt.value && P.student.lastPay && P.student.lastPay.lessons) amt.value = P.student.lastPay.lessons * P.student.rate;
     listStudents(); update();
-  };
+  }
+  $('slist').onclick = e => { const b = e.target.closest('.chip'); if (b) pick(b.dataset.v); };
   q.oninput = listStudents;
   listStudents();
 
@@ -531,6 +654,7 @@ function payPage(d) {
     go.textContent = !s ? '請先選學生' : amt.value === '' ? '請輸入金額' : lessons < 1 ? '請輸入堂數' : `登記 ${s.name}　${money(a)}・${lessons} 堂`;
   }
   update();
+  if (PRESELECT) { pick(PRESELECT); PRESELECT = null; }
 
   go.onclick = () => {
     if (go.disabled) return;
