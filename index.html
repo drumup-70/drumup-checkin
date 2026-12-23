@@ -429,9 +429,12 @@ function render(r) {
     document.getElementById('again').onclick = e => { e.target.disabled = true; send({ action: 'checkin', force: true }); };
     return;
   }
-  const main = r.isLast
-    ? `<div class="big last">這期的最後一堂課</div>`
-    : `<p class="sub">這是這期的</p><div class="big">第 ${esc(r.lesson)} 堂</div>`;
+  const main = r.total > 0 && r.lesson > r.total
+    ? `<p class="sub">這是這期的</p><div class="big">第 ${esc(r.lesson)} 堂</div><p class="sub">已超過本期 ${esc(r.total)} 堂</p>`
+    : r.total > 0
+      ? `<div class="big">${esc(r.lesson)}<span style="font-size:2.4rem;color:var(--muted)"> / ${esc(r.total)}</span></div>` +
+        (r.isLast ? `<p class="sub" style="color:var(--brass);font-weight:700;font-size:1.05rem">這期的最後一堂課</p>` : `<p class="sub">這期已上的堂數</p>`)
+      : `<p class="sub">這是這期的</p><div class="big">第 ${esc(r.lesson)} 堂</div>`;
   show(`${deco()}${locChip}<p class="who">${esc(r.name)}</p>${main}
     <p class="sub">打卡完成</p>
     ${r.greeting ? `<div class="greet">${esc(r.greeting)}</div>` : ''}
